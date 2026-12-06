@@ -35,6 +35,11 @@ const upload = multer({
   limits: { fileSize: 50 * 1024 * 1024 },
 });
 
+const IG_TOKEN = process.env.IG_ACCESS_TOKEN;
+const IG_USER_ID = process.env.IG_USER_ID;
+const IG_ENABLED = !!(IG_TOKEN && IG_USER_ID);
+const GRAPH = 'https://graph.facebook.com/' + (process.env.IG_GRAPH_VERSION || 'v23.0');
+
 const PRIVACY_LEVELS = ['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR', 'SELF_ONLY'];
 
 const STATUS_AR = {
@@ -44,6 +49,7 @@ const STATUS_AR = {
   published: 'تم النشر',
   inbox: 'وصل كمسودة في تيك توك',
   sent: 'تم الإرسال',
+  ig_processing: 'انستجرام يعالج الفيديو',
   failed: 'فشل',
 };
 
@@ -493,6 +499,25 @@ app.get('/app', requireAuth, async (req, res) => {
     .order('scheduled_at', { ascending: false })
     .limit(50);
 
+  const igRes = await supabase.from('ig_posts').select('id,caption,scheduled_at,status,error').order('scheduled_at', { ascending: false }).limit(20);
+  const igPosts = igRes.data || [];
+  const igInfo = await igCheck();
+  const igStatusHtml = igInfo.ok
+    ? `<span class="pill done">مربوط: @${esc(igInfo.username)}</span>`
+    : `<span class="pill failed">غير متصل</span> <span class="hint">${esc(igInfo.msg)}</span>`;
+  const igRows = igPosts
+    .map((p) => {
+      const cls = p.status === 'published' ? 'done' : p.status === 'failed' ? 'failed' : p.status === 'pending' ? 'pending' : 'working';
+      const when = new Date(p.scheduled_at).toLocaleString('ar-SA', { timeZone: 'Asia/Riyadh' });
+      return `<tr>
+        <td>${esc(p.caption || '')}</td>
+        <td>${esc(when)}</td>
+        <td><span class="pill ${cls}">${esc(STATUS_AR[p.status] || p.status)}</span>${p.error ? '<div class="err">' + esc(p.error) + '</div>' : ''}</td>
+        <td>${p.status === 'pending' ? `<form method="post" action="/ig/posts/${esc(p.id)}/delete" style="margin:0"><button type="submit" class="btn ghost sm">إلغاء</button></form>` : ''}</td>
+      </tr>`;
+    })
+    .join('');
+
   const accMap = {};
   (accounts || []).forEach((a) => (accMap[a.id] = a));
   const list = posts || [];
@@ -528,7 +553,8 @@ app.get('/app', requireAuth, async (req, res) => {
       <nav class="nav">
         <a href="#top">${icon('home')}الرئيسية</a>
         <a href="#accounts">${icon('users')}الحسابات</a>
-        <a href="#new">${icon('plus')}منشور جديد</a>
+        <a href="#new">${icon('plus')}منشور تيك توك</a>
+        <a href="#ig">${icon('plus')}ريلز انستجرام</a>
         <a href="#posts">${icon('list')}المنشورات</a>
       </nav>
       <div class="spacer"></div>
@@ -618,6 +644,22 @@ app.get('/app', requireAuth, async (req, res) => {
         </form>
       </section>
 
+      <section class="card" id="ig">
+        <h2>جدولة ريلز على انستجرام</h2>
+        <p class="sub">${igStatusHtml}</p>
+        <form method="post" action="/ig/posts" enctype="multipart/form-data" id="igf">
+          <label>الفيديو (mp4 أو mov، حتى 50MB، يفضّل طولي 9:16)</label>
+          <input type="file" name="video" id="igVideo" accept="video/mp4,video/quicktime" required>
+          <label>الكابشن (يدعم الهاشتاق)</label>
+          <input type="text" name="caption" maxlength="2200">
+          <label>موعد النشر (بتوقيتك)</label>
+          <input type="datetime-local" id="igWhen" required>
+          <input type="hidden" name="scheduled_at" id="igIso">
+          <button type="submit" class="btn lg" style="margin-top:16px">جدولة على انستجرام</button>
+        </form>
+        <div class="tbl" style="margin-top:20px"><table><tr><th>الكابشن</th><th>الموعد</th><th>الحالة</th><th></th></tr>${igRows || '<tr><td colspan="4" class="empty">لا يوجد</td></tr>'}</table></div>
+      </section>
+
       <section class="card" id="posts">
         <h2>المنشورات المجدولة</h2>
         <p class="sub">آخر 50 منشور.</p>
@@ -625,7 +667,8 @@ app.get('/app', requireAuth, async (req, res) => {
       </section>
     </main>
   </div>
-  <script>${CLIENT_JS}</script>`));
+  <script>${CLIENT_JS}</script>
+  <script>document.getElementById('igf').addEventListener('submit',function(e){var v=document.getElementById('igWhen').value;if(!v){e.preventDefault();return;}document.getElementById('igIso').value=new Date(v).toISOString();});</script>`));
 });
 
 app.post('/posts', requireAuth, (req, res, next) => {
@@ -719,6 +762,132 @@ app.post('/accounts/:id/disconnect', requireAuth, async (req, res) => {
   } catch (e) {
     res.redirect('/app?err=' + encodeURIComponent(e.message));
   }
+});
+
+/* ---------- Instagram ---------- */
+
+async function igCall(method, pathPart, params, timeoutMs) {
+  const all = Object.assign({}, params || {}, { access_token: IG_TOKEN });
+  const opts = { method };
+  if (timeoutMs) opts.signal = AbortSignal.timeout(timeoutMs);
+  let url = GRAPH + pathPart;
+  if (method === 'GET') {
+    url += '?' + new URLSearchParams(all).toString();
+  } else {
+    opts.headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
+    opts.body = new URLSearchParams(all);
+  }
+  const r = await fetch(url, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) {
+    throw new Error('Instagram: ' + ((j.error && (j.error.error_user_msg || j.error.message)) || r.status));
+  }
+  return j;
+}
+
+async function igCheck() {
+  if (!IG_ENABLED) return { ok: false, msg: 'لم يتم ضبط مفاتيح انستجرام في Render' };
+  try {
+    const j = await igCall('GET', '/' + IG_USER_ID, { fields: 'username' }, 5000);
+    return { ok: true, username: j.username || IG_USER_ID };
+  } catch (e) {
+    return { ok: false, msg: e.message };
+  }
+}
+
+async function processIg() {
+  if (!IG_ENABLED) return;
+
+  // 1) start due reels: create the media container
+  const { data: due } = await supabase
+    .from('ig_posts')
+    .select('*')
+    .eq('status', 'pending')
+    .lte('scheduled_at', new Date().toISOString())
+    .order('scheduled_at')
+    .limit(3);
+
+  for (const post of due || []) {
+    const claim = await supabase.from('ig_posts').update({ status: 'processing' }).eq('id', post.id).eq('status', 'pending').select();
+    if (!claim.data || !claim.data.length) continue;
+    try {
+      const signed = await supabase.storage.from('videos').createSignedUrl(post.video_path, 6 * 3600);
+      if (signed.error || !signed.data) throw new Error('تعذر تجهيز رابط الفيديو');
+      const j = await igCall('POST', '/' + IG_USER_ID + '/media', {
+        media_type: 'REELS',
+        video_url: signed.data.signedUrl,
+        caption: post.caption || '',
+        share_to_feed: 'true',
+      });
+      await supabase.from('ig_posts').update({ status: 'ig_processing', creation_id: j.id, error: null }).eq('id', post.id);
+    } catch (e) {
+      await supabase.from('ig_posts').update({ status: 'failed', error: String(e.message).slice(0, 500) }).eq('id', post.id);
+      await supabase.storage.from('videos').remove([post.video_path]);
+    }
+  }
+
+  // 2) check containers and publish when Instagram finished processing
+  const { data: waiting } = await supabase
+    .from('ig_posts')
+    .select('*')
+    .eq('status', 'ig_processing')
+    .limit(5);
+
+  for (const post of waiting || []) {
+    try {
+      const st = await igCall('GET', '/' + post.creation_id, { fields: 'status_code,status' });
+      if (st.status_code === 'FINISHED') {
+        const pub = await igCall('POST', '/' + IG_USER_ID + '/media_publish', { creation_id: post.creation_id });
+        await supabase.from('ig_posts').update({ status: 'published', media_id: pub.id || null, error: null }).eq('id', post.id);
+        await supabase.storage.from('videos').remove([post.video_path]);
+      } else if (st.status_code === 'ERROR' || st.status_code === 'EXPIRED') {
+        await supabase.from('ig_posts').update({ status: 'failed', error: String(st.status || st.status_code).slice(0, 500) }).eq('id', post.id);
+        await supabase.storage.from('videos').remove([post.video_path]);
+      }
+    } catch (e) {
+      console.error('ig poll error', e.message);
+    }
+  }
+}
+
+app.post('/ig/posts', requireAuth, (req, res, next) => {
+  upload.single('video')(req, res, (err) => {
+    if (err) return res.redirect('/app?err=' + encodeURIComponent('تعذر رفع الفيديو: ' + err.message) + '#ig');
+    next();
+  });
+}, async (req, res) => {
+  try {
+    const b = req.body;
+    if (!IG_ENABLED) throw new Error('مفاتيح انستجرام غير مضبوطة');
+    if (!req.file) throw new Error('لم يتم اختيار فيديو');
+    if (!['video/mp4', 'video/quicktime'].includes(req.file.mimetype)) throw new Error('الصيغة غير مدعومة');
+    const when = new Date(b.scheduled_at);
+    if (isNaN(when.getTime())) throw new Error('الموعد غير صحيح');
+
+    const ext = req.file.mimetype === 'video/quicktime' ? 'mov' : 'mp4';
+    const videoPath = `ig-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
+    const up = await supabase.storage.from('videos').upload(videoPath, req.file.buffer, { contentType: req.file.mimetype });
+    if (up.error) throw new Error('فشل تخزين الفيديو: ' + up.error.message);
+
+    const ins = await supabase.from('ig_posts').insert({
+      video_path: videoPath,
+      caption: (b.caption || '').slice(0, 2200),
+      scheduled_at: when.toISOString(),
+    });
+    if (ins.error) throw new Error(ins.error.message);
+    res.redirect('/app?msg=' + encodeURIComponent('تمت جدولة الريلز على انستجرام') + '#ig');
+  } catch (e) {
+    res.redirect('/app?err=' + encodeURIComponent(e.message) + '#ig');
+  }
+});
+
+app.post('/ig/posts/:id/delete', requireAuth, async (req, res) => {
+  const { data } = await supabase.from('ig_posts').select('video_path,status').eq('id', req.params.id).single();
+  if (data && data.status === 'pending') {
+    await supabase.storage.from('videos').remove([data.video_path]);
+    await supabase.from('ig_posts').delete().eq('id', req.params.id);
+  }
+  res.redirect('/app?msg=' + encodeURIComponent('تم الإلغاء') + '#ig');
 });
 
 /* ---------- TikTok OAuth ---------- */
@@ -901,6 +1070,7 @@ async function processDue() {
       }
     }
     await pollStatuses();
+    try { await processIg(); } catch (e) { console.error('processIg error', e.message); }
   } catch (e) {
     console.error('processDue error', e);
   } finally {
