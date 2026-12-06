@@ -387,7 +387,7 @@ app.get('/app', requireAuth, async (req, res) => {
   (accounts || []).forEach((a) => (accMap[a.id] = a));
 
   const accountsHtml = (accounts || []).length
-    ? accounts.map((a) => `<p>${a.avatar_url ? `<img class="av" src="${esc(a.avatar_url)}" alt="">` : ''} ${esc(a.display_name || a.open_id)}</p>`).join('')
+    ? accounts.map((a) => `<form method="post" action="/accounts/${esc(a.id)}/disconnect" onsubmit="return confirm('سيتم إلغاء ربط هذا الحساب وحذف منشوراته المجدولة وسجلها من الموقع. هل أنت متأكد؟')" style="margin:6px 0"><span>${a.avatar_url ? `<img class="av" src="${esc(a.avatar_url)}" alt="">` : ''} ${esc(a.display_name || a.open_id)}</span> <button type="submit" style="padding:4px 12px;background:#ff7a7a">إلغاء الربط</button></form>`).join('')
     : '<p class="warn">لا يوجد حساب مربوط بعد.</p>';
 
   const options = (accounts || []).map((a) => `<option value="${esc(a.id)}">${esc(a.display_name || a.open_id)}</option>`).join('');
@@ -533,6 +533,40 @@ app.post('/posts/:id/delete', requireAuth, async (req, res) => {
     await supabase.from('scheduled_posts').delete().eq('id', req.params.id);
   }
   res.redirect('/app?msg=' + encodeURIComponent('تم الإلغاء'));
+});
+
+app.post('/accounts/:id/disconnect', requireAuth, async (req, res) => {
+  try {
+    const { data: account } = await supabase.from('tiktok_accounts').select('*').eq('id', req.params.id).single();
+    if (!account) throw new Error('الحساب غير موجود');
+
+    // 1) revoke the token at TikTok (best effort)
+    try {
+      await fetch('https://open.tiktokapis.com/v2/oauth/revoke/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          client_key: TIKTOK_CLIENT_KEY,
+          client_secret: TIKTOK_CLIENT_SECRET,
+          token: account.access_token,
+        }),
+      });
+    } catch (e) {
+      console.error('revoke error', e.message);
+    }
+
+    // 2) remove videos still waiting in storage for this account
+    const { data: posts } = await supabase.from('scheduled_posts').select('video_path,status').eq('account_id', account.id);
+    const paths = (posts || []).filter((p) => p.status === 'pending' || p.status === 'processing').map((p) => p.video_path);
+    if (paths.length) await supabase.storage.from('videos').remove(paths);
+
+    // 3) delete the account (its posts are deleted with it)
+    const del = await supabase.from('tiktok_accounts').delete().eq('id', account.id);
+    if (del.error) throw new Error(del.error.message);
+    res.redirect('/app?msg=' + encodeURIComponent('تم إلغاء ربط الحساب'));
+  } catch (e) {
+    res.redirect('/app?err=' + encodeURIComponent(e.message));
+  }
 });
 
 /* ---------- TikTok OAuth ---------- */
