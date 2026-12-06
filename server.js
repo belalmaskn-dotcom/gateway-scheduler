@@ -38,6 +38,9 @@ const upload = multer({
 const IG_TOKEN = process.env.IG_ACCESS_TOKEN;
 const IG_USER_ID = process.env.IG_USER_ID;
 const IG_ENABLED = !!(IG_TOKEN && IG_USER_ID);
+const FB_APP_ID = process.env.FB_APP_ID;
+const FB_APP_SECRET = process.env.FB_APP_SECRET;
+const FB_ENABLED = !!(FB_APP_ID && FB_APP_SECRET);
 const GRAPH = 'https://graph.facebook.com/' + (process.env.IG_GRAPH_VERSION || 'v23.0');
 
 const PRIVACY_LEVELS = ['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR', 'SELF_ONLY'];
@@ -50,6 +53,7 @@ const STATUS_AR = {
   inbox: 'وصل كمسودة في تيك توك',
   sent: 'تم الإرسال',
   ig_processing: 'انستجرام يعالج الفيديو',
+  fb_processing: 'فيسبوك يعالج الفيديو',
   failed: 'فشل',
 };
 
@@ -609,6 +613,29 @@ app.get('/app', requireAuth, async (req, res) => {
     })
     .join('');
 
+  const fbPagesRes = await supabase.from('fb_pages').select('id,page_id,name').order('created_at');
+  const fbPages = fbPagesRes.data || [];
+  const fbName = {};
+  fbPages.forEach((p) => (fbName[p.id] = p.name));
+  const fbPagesHtml = fbPages.length
+    ? fbPages.map((p) => `<form class="acc" method="post" action="/fb/pages/${esc(p.id)}/disconnect" onsubmit="return confirm('سيتم إلغاء ربط هذه الصفحة وحذف منشوراتها المجدولة. هل أنت متأكد؟')"><span class="who"><span class="av0">f</span><span>${esc(p.name)}<br><span class="hint">Facebook Page</span></span></span><button type="submit" class="btn danger sm">إلغاء الربط</button></form>`).join('')
+    : '<div class="empty">لا توجد صفحات فيسبوك مربوطة بعد.</div>';
+  const fbOptions = fbPages.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+  const fbPostsRes = await supabase.from('fb_posts').select('id,caption,scheduled_at,status,error,page_row_id').order('scheduled_at', { ascending: false }).limit(20);
+  const fbRows = (fbPostsRes.data || [])
+    .map((p) => {
+      const cls = p.status === 'published' ? 'done' : p.status === 'failed' ? 'failed' : p.status === 'pending' ? 'pending' : 'working';
+      const when = new Date(p.scheduled_at).toLocaleString('ar-SA', { timeZone: 'Asia/Riyadh' });
+      return `<tr>
+        <td>${esc(fbName[p.page_row_id] || '')}</td>
+        <td>${esc(p.caption || '')}</td>
+        <td>${esc(when)}</td>
+        <td><span class="pill ${cls}">${esc(STATUS_AR[p.status] || p.status)}</span>${p.error ? '<div class="err">' + esc(p.error) + '</div>' : ''}</td>
+        <td>${p.status === 'pending' ? `<form method="post" action="/fb/posts/${esc(p.id)}/delete" style="margin:0"><button type="submit" class="btn ghost sm">إلغاء</button></form>` : ''}</td>
+      </tr>`;
+    })
+    .join('');
+
   const accMap = {};
   (accounts || []).forEach((a) => (accMap[a.id] = a));
   const list = posts || [];
@@ -646,6 +673,7 @@ app.get('/app', requireAuth, async (req, res) => {
         <a href="#accounts">${icon('users')}الحسابات</a>
         <a href="#new">${icon('plus')}منشور تيك توك</a>
         <a href="#ig">${icon('plus')}ريلز انستجرام</a>
+        <a href="#fb">${icon('plus')}فيسبوك</a>
         <a href="#posts">${icon('list')}المنشورات</a>
       </nav>
       <div class="spacer"></div>
@@ -774,6 +802,42 @@ app.get('/app', requireAuth, async (req, res) => {
         <div class="tbl" style="margin-top:20px"><table><tr><th>الحساب</th><th>الكابشن</th><th>الموعد</th><th>الحالة</th><th></th></tr>${igRows || '<tr><td colspan="5" class="empty">لا يوجد</td></tr>'}</table></div>
       </section>
 
+      <section class="card" id="fb">
+        <h2>صفحات فيسبوك وجدولة الفيديو</h2>
+        <p class="sub">اربط صفحات فيسبوك، وبعدين اختار الصفحة وانت بتجدول.</p>
+        ${fbPagesHtml}
+        <details class="add">
+          <summary class="btn ghost">+ ربط صفحات فيسبوك</summary>
+          <div class="box">
+            <p class="hint">من أداة Graph API Explorer: اختار التطبيق Gateway Scheduler Social، ودوس Generate Access Token ووافق على الصفحات، وانسخ الرمز من خانة "رمز الوصول" والصقه هنا. الموقع هيحوّله لرمز دايم ويجيب كل الصفحات لوحده.</p>
+            <form method="post" action="/fb/connect" autocomplete="off">
+              <label>رمز المستخدم (Access token)</label>
+              <input type="password" name="user_token" required autocomplete="new-password">
+              <button type="submit" class="btn" style="margin-top:14px">ربط الصفحات</button>
+            </form>
+          </div>
+        </details>
+
+        <h3 style="margin:26px 0 6px">جدولة فيديو جديد</h3>
+        <form method="post" action="/fb/posts" enctype="multipart/form-data" id="fbf">
+          <label>الصفحة</label>
+          <select name="page_row_id" required>
+            <option value="" selected disabled>اختر الصفحة</option>
+            ${fbOptions}
+          </select>
+          <label>الفيديو (mp4 أو mov، حتى 50MB)</label>
+          <input type="file" name="video" accept="video/mp4,video/quicktime" required>
+          <label>النص المصاحب</label>
+          <input type="text" name="caption" maxlength="5000">
+          <label>موعد النشر (بتوقيتك)</label>
+          ${dtPicker('fb')}
+          <input type="hidden" id="fbWhen">
+          <input type="hidden" name="scheduled_at" id="fbIso">
+          <button type="submit" class="btn lg" style="margin-top:16px">جدولة على فيسبوك</button>
+        </form>
+        <div class="tbl" style="margin-top:20px"><table><tr><th>الصفحة</th><th>النص</th><th>الموعد</th><th>الحالة</th><th></th></tr>${fbRows || '<tr><td colspan="5" class="empty">لا يوجد</td></tr>'}</table></div>
+      </section>
+
       <section class="card" id="posts">
         <h2>المنشورات المجدولة</h2>
         <p class="sub">آخر 50 منشور.</p>
@@ -782,9 +846,9 @@ app.get('/app', requireAuth, async (req, res) => {
     </main>
   </div>
   <script>${DT_JS}</script>
-  <script>initPicker('tk','when');initPicker('ig','igWhen');</script>
+  <script>initPicker('tk','when');initPicker('ig','igWhen');initPicker('fb','fbWhen');</script>
   <script>${CLIENT_JS}</script>
-  <script>document.getElementById('igf').addEventListener('submit',function(e){var v=document.getElementById('igWhen').value;if(!v){e.preventDefault();return;}document.getElementById('igIso').value=new Date(v).toISOString();});</script>`));
+  <script>document.getElementById('igf').addEventListener('submit',function(e){var v=document.getElementById('igWhen').value;if(!v){e.preventDefault();return;}document.getElementById('igIso').value=new Date(v).toISOString();});document.getElementById('fbf').addEventListener('submit',function(e){var v=document.getElementById('fbWhen').value;if(!v){e.preventDefault();return;}document.getElementById('fbIso').value=new Date(v).toISOString();});</script>`));
 });
 
 app.post('/posts', requireAuth, (req, res, next) => {
@@ -1049,6 +1113,150 @@ app.post('/ig/posts/:id/delete', requireAuth, async (req, res) => {
   res.redirect('/app?msg=' + encodeURIComponent('تم الإلغاء') + '#ig');
 });
 
+/* ---------- Facebook Pages ---------- */
+
+async function processFb() {
+  const { data: pages } = await supabase.from('fb_pages').select('id,page_id,access_token');
+  const byId = {};
+  (pages || []).forEach((p) => (byId[p.id] = p));
+
+  // 1) start due videos
+  const { data: due } = await supabase
+    .from('fb_posts')
+    .select('*')
+    .eq('status', 'pending')
+    .lte('scheduled_at', new Date().toISOString())
+    .order('scheduled_at')
+    .limit(3);
+
+  for (const post of due || []) {
+    const claim = await supabase.from('fb_posts').update({ status: 'processing' }).eq('id', post.id).eq('status', 'pending').select();
+    if (!claim.data || !claim.data.length) continue;
+    try {
+      const pg = byId[post.page_row_id];
+      if (!pg) throw new Error('الصفحة غير موجودة أو غير مربوطة');
+      const signed = await supabase.storage.from('videos').createSignedUrl(post.video_path, 6 * 3600);
+      if (signed.error || !signed.data) throw new Error('تعذر تجهيز رابط الفيديو');
+      const j = await igCall(pg.access_token, 'POST', '/' + pg.page_id + '/videos', {
+        file_url: signed.data.signedUrl,
+        description: post.caption || '',
+        published: 'true',
+      });
+      await supabase.from('fb_posts').update({ status: 'fb_processing', fb_video_id: j.id, error: null }).eq('id', post.id);
+    } catch (e) {
+      await supabase.from('fb_posts').update({ status: 'failed', error: String(e.message).slice(0, 500) }).eq('id', post.id);
+      await supabase.storage.from('videos').remove([post.video_path]);
+    }
+  }
+
+  // 2) check processing videos
+  const { data: waiting } = await supabase.from('fb_posts').select('*').eq('status', 'fb_processing').limit(5);
+  for (const post of waiting || []) {
+    try {
+      const pg = byId[post.page_row_id];
+      if (!pg) throw new Error('الصفحة غير موجودة أو غير مربوطة');
+      const st = await igCall(pg.access_token, 'GET', '/' + post.fb_video_id, { fields: 'status' });
+      const vs = st.status && st.status.video_status;
+      if (vs === 'ready') {
+        await supabase.from('fb_posts').update({ status: 'published', error: null }).eq('id', post.id);
+        await supabase.storage.from('videos').remove([post.video_path]);
+      } else if (vs === 'error') {
+        await supabase.from('fb_posts').update({ status: 'failed', error: 'فشل فيسبوك في معالجة الفيديو' }).eq('id', post.id);
+        await supabase.storage.from('videos').remove([post.video_path]);
+      }
+    } catch (e) {
+      console.error('fb poll error', e.message);
+    }
+  }
+}
+
+app.post('/fb/connect', requireAuth, async (req, res) => {
+  try {
+    if (!FB_ENABLED) throw new Error('مفاتيح فيسبوك (FB_APP_ID و FB_APP_SECRET) غير مضبوطة في Render');
+    const userToken = String(req.body.user_token || '').trim();
+    if (userToken.length < 20) throw new Error('الرمز غير صحيح');
+
+    // 1) short-lived -> long-lived user token (page tokens made from it never expire)
+    const exUrl = GRAPH + '/oauth/access_token?' + new URLSearchParams({
+      grant_type: 'fb_exchange_token',
+      client_id: FB_APP_ID,
+      client_secret: FB_APP_SECRET,
+      fb_exchange_token: userToken,
+    }).toString();
+    const exRes = await fetch(exUrl);
+    const ex = await exRes.json().catch(() => ({}));
+    if (!exRes.ok || !ex.access_token) {
+      throw new Error('تعذر تحويل الرمز: ' + ((ex.error && ex.error.message) || exRes.status));
+    }
+
+    // 2) list the pages with their tokens
+    const acc = await igCall(ex.access_token, 'GET', '/me/accounts', { fields: 'id,name,access_token', limit: '100' });
+    const pages = (acc.data || []).filter((p) => p.access_token);
+    if (!pages.length) throw new Error('ما لقيتش صفحات. اتأكد إنك اخترت الصفحات وحافظات الأعمال في شباك الموافقة');
+    for (const p of pages) {
+      const up = await supabase.from('fb_pages').upsert({ page_id: p.id, name: p.name, access_token: p.access_token }, { onConflict: 'page_id' });
+      if (up.error) throw new Error(up.error.message);
+    }
+    res.redirect('/app?msg=' + encodeURIComponent('تم ربط ' + pages.length + ' صفحة فيسبوك') + '#fb');
+  } catch (e) {
+    res.redirect('/app?err=' + encodeURIComponent(e.message) + '#fb');
+  }
+});
+
+app.post('/fb/pages/:id/disconnect', requireAuth, async (req, res) => {
+  try {
+    const { data: posts } = await supabase.from('fb_posts').select('video_path,status').eq('page_row_id', req.params.id);
+    const paths = (posts || []).filter((p) => ['pending', 'processing', 'fb_processing'].includes(p.status)).map((p) => p.video_path);
+    if (paths.length) await supabase.storage.from('videos').remove(paths);
+    const del = await supabase.from('fb_pages').delete().eq('id', req.params.id);
+    if (del.error) throw new Error(del.error.message);
+    res.redirect('/app?msg=' + encodeURIComponent('تم إلغاء ربط الصفحة') + '#fb');
+  } catch (e) {
+    res.redirect('/app?err=' + encodeURIComponent(e.message) + '#fb');
+  }
+});
+
+app.post('/fb/posts', requireAuth, (req, res, next) => {
+  upload.single('video')(req, res, (err) => {
+    if (err) return res.redirect('/app?err=' + encodeURIComponent('تعذر رفع الفيديو: ' + err.message) + '#fb');
+    next();
+  });
+}, async (req, res) => {
+  try {
+    const b = req.body;
+    if (!b.page_row_id) throw new Error('اختر الصفحة');
+    if (!req.file) throw new Error('لم يتم اختيار فيديو');
+    if (!['video/mp4', 'video/quicktime'].includes(req.file.mimetype)) throw new Error('الصيغة غير مدعومة');
+    const when = new Date(b.scheduled_at);
+    if (isNaN(when.getTime())) throw new Error('الموعد غير صحيح');
+
+    const ext = req.file.mimetype === 'video/quicktime' ? 'mov' : 'mp4';
+    const videoPath = `fb-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
+    const up = await supabase.storage.from('videos').upload(videoPath, req.file.buffer, { contentType: req.file.mimetype });
+    if (up.error) throw new Error('فشل تخزين الفيديو: ' + up.error.message);
+
+    const ins = await supabase.from('fb_posts').insert({
+      page_row_id: b.page_row_id,
+      video_path: videoPath,
+      caption: (b.caption || '').slice(0, 5000),
+      scheduled_at: when.toISOString(),
+    });
+    if (ins.error) throw new Error(ins.error.message);
+    res.redirect('/app?msg=' + encodeURIComponent('تمت جدولة الفيديو على فيسبوك') + '#fb');
+  } catch (e) {
+    res.redirect('/app?err=' + encodeURIComponent(e.message) + '#fb');
+  }
+});
+
+app.post('/fb/posts/:id/delete', requireAuth, async (req, res) => {
+  const { data } = await supabase.from('fb_posts').select('video_path,status').eq('id', req.params.id).single();
+  if (data && data.status === 'pending') {
+    await supabase.storage.from('videos').remove([data.video_path]);
+    await supabase.from('fb_posts').delete().eq('id', req.params.id);
+  }
+  res.redirect('/app?msg=' + encodeURIComponent('تم الإلغاء') + '#fb');
+});
+
 /* ---------- TikTok OAuth ---------- */
 
 app.get('/auth/tiktok', requireAuth, (req, res) => {
@@ -1230,6 +1438,7 @@ async function processDue() {
     }
     await pollStatuses();
     try { await processIg(); } catch (e) { console.error('processIg error', e.message); }
+    try { await processFb(); } catch (e) { console.error('processFb error', e.message); }
   } catch (e) {
     console.error('processDue error', e);
   } finally {
