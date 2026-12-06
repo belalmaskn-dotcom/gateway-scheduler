@@ -53,6 +53,72 @@ const STATUS_AR = {
   failed: 'فشل',
 };
 
+/* ---------- date/time picker ---------- */
+
+const dtPicker = (p) => `<div class="dt">
+  <select id="${p}D" aria-label="اليوم"></select>
+  <select id="${p}M" aria-label="الشهر"></select>
+  <select id="${p}Y" aria-label="السنة"></select>
+  <span class="dtsep">الساعة</span>
+  <select id="${p}H" aria-label="الساعة"></select>
+  <span class="dtsep">:</span>
+  <select id="${p}N" aria-label="الدقيقة"></select>
+</div>`;
+
+const DT_JS = String.raw`
+(function () {
+  var MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+  function pad(n) { return (Number(n) < 10 ? '0' : '') + Number(n); }
+  function mk(id, items) {
+    var s = document.getElementById(id);
+    s.innerHTML = '';
+    items.forEach(function (it) {
+      var o = document.createElement('option');
+      o.value = it[0]; o.textContent = it[1];
+      s.appendChild(o);
+    });
+    return s;
+  }
+  function range(a, b) { var r = []; for (var i = a; i <= b; i++) r.push(i); return r; }
+  window.initPicker = function (p, hid) {
+    var now = new Date();
+    var nx = new Date(now.getTime() + 3600 * 1000);
+    nx.setMinutes(0, 0, 0);
+    var y0 = now.getFullYear();
+    var Y = mk(p + 'Y', range(y0, y0 + 2).map(function (y) { return [y, String(y)]; }));
+    var M = mk(p + 'M', MONTHS.map(function (n, i) { return [i + 1, n]; }));
+    var H = mk(p + 'H', range(0, 23).map(function (h) { return [h, pad(h)]; }));
+    var N = mk(p + 'N', range(0, 59).map(function (m) { return [m, pad(m)]; }));
+    var D = document.getElementById(p + 'D');
+    var hv = document.getElementById(hid);
+    function fillDays(keep) {
+      var n = new Date(Number(Y.value), Number(M.value), 0).getDate();
+      var cur = keep || Number(D.value) || 1;
+      D.innerHTML = '';
+      for (var i = 1; i <= n; i++) {
+        var o = document.createElement('option');
+        o.value = i; o.textContent = String(i);
+        D.appendChild(o);
+      }
+      D.value = String(Math.min(cur, n));
+    }
+    function sync() {
+      hv.value = Y.value + '-' + pad(M.value) + '-' + pad(D.value) + 'T' + pad(H.value) + ':' + pad(N.value);
+      hv.dispatchEvent(new Event('change'));
+    }
+    Y.value = String(nx.getFullYear());
+    M.value = String(nx.getMonth() + 1);
+    fillDays(nx.getDate());
+    H.value = String(nx.getHours());
+    N.value = '0';
+    Y.addEventListener('change', function () { fillDays(); sync(); });
+    M.addEventListener('change', function () { fillDays(); sync(); });
+    [D, H, N].forEach(function (el) { el.addEventListener('change', sync); });
+    sync();
+  };
+})();
+`;
+
 /* ---------- helpers ---------- */
 
 function esc(s) {
@@ -202,6 +268,12 @@ tr:last-child td{border-bottom:0}
 .doc .ar{direction:rtl;text-align:right;border-top:1px solid var(--line);margin-top:34px;padding-top:10px}
 .doc .en-block{direction:ltr;text-align:left}
 .logincard{max-width:400px;margin:90px auto;padding:0 18px}
+.dt{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.dt select{width:auto;min-width:84px}
+.dtsep{color:var(--muted);font-weight:600}
+details.add{margin-top:12px}
+details.add summary{cursor:pointer;list-style:none;display:inline-flex}
+details.add .box{margin-top:12px}
 @media(max-width:860px){
  .app{flex-direction:column}
  .side{width:auto;height:auto;position:static;flex-direction:row;flex-wrap:wrap;align-items:center;border-left:0;border-bottom:1px solid var(--line);padding:12px}
@@ -499,17 +571,36 @@ app.get('/app', requireAuth, async (req, res) => {
     .order('scheduled_at', { ascending: false })
     .limit(50);
 
-  const igRes = await supabase.from('ig_posts').select('id,caption,scheduled_at,status,error').order('scheduled_at', { ascending: false }).limit(20);
+  const igAccRes = await supabase.from('ig_accounts').select('id,ig_user_id,username,access_token').order('created_at');
+  const igAccs = igAccRes.data || [];
+  const igList = igAccs.map((a) => ({ id: a.id, ig_user_id: a.ig_user_id, token: a.access_token, label: '@' + (a.username || a.ig_user_id), env: false }));
+  if (IG_ENABLED && !igAccs.some((a) => a.ig_user_id === IG_USER_ID)) {
+    igList.unshift({ id: 'env', ig_user_id: IG_USER_ID, token: IG_TOKEN, label: 'الحساب الأساسي', env: true });
+  }
+  const igChecks = await Promise.all(igList.map((a) => igCheck(a.token, a.ig_user_id)));
+  igList.forEach((a, i) => {
+    if (igChecks[i].ok && a.env) a.label = '@' + igChecks[i].username;
+  });
+  const igLabel = {};
+  igList.forEach((a) => (igLabel[a.id] = a.label));
+  const igAccountsHtml = igList.length
+    ? igList.map((a, i) => {
+        const st = igChecks[i].ok
+          ? '<span class="pill done">متصل</span>'
+          : `<span class="pill failed">غير متصل</span> <span class="hint">${esc(igChecks[i].msg)}</span>`;
+        const btn = a.env ? '' : '<button type="submit" class="btn danger sm">إلغاء الربط</button>';
+        return `<form class="acc" method="post" action="/ig/accounts/${esc(a.id)}/disconnect" onsubmit="return confirm('سيتم إلغاء ربط هذا الحساب وحذف منشوراته المجدولة. هل أنت متأكد؟')"><span class="who"><span class="av0">IG</span><span>${esc(a.label)}<br>${st}</span></span>${btn}</form>`;
+      }).join('')
+    : '<div class="empty">لا يوجد حساب انستجرام مربوط بعد.</div>';
+  const igOptions = igList.map((a) => `<option value="${esc(a.id)}">${esc(a.label)}</option>`).join('');
+  const igRes = await supabase.from('ig_posts').select('id,caption,scheduled_at,status,error,account_id').order('scheduled_at', { ascending: false }).limit(20);
   const igPosts = igRes.data || [];
-  const igInfo = await igCheck();
-  const igStatusHtml = igInfo.ok
-    ? `<span class="pill done">مربوط: @${esc(igInfo.username)}</span>`
-    : `<span class="pill failed">غير متصل</span> <span class="hint">${esc(igInfo.msg)}</span>`;
   const igRows = igPosts
     .map((p) => {
       const cls = p.status === 'published' ? 'done' : p.status === 'failed' ? 'failed' : p.status === 'pending' ? 'pending' : 'working';
       const when = new Date(p.scheduled_at).toLocaleString('ar-SA', { timeZone: 'Asia/Riyadh' });
       return `<tr>
+        <td>${esc(igLabel[p.account_id || 'env'] || '')}</td>
         <td>${esc(p.caption || '')}</td>
         <td>${esc(when)}</td>
         <td><span class="pill ${cls}">${esc(STATUS_AR[p.status] || p.status)}</span>${p.error ? '<div class="err">' + esc(p.error) + '</div>' : ''}</td>
@@ -612,7 +703,8 @@ app.get('/app', requireAuth, async (req, res) => {
           <div class="step"><div class="sn">3</div><div class="sb">
             <h3>الموعد والإعدادات</h3>
             <label>موعد النشر (بتوقيتك)</label>
-            <input type="datetime-local" id="when" required>
+            ${dtPicker('tk')}
+            <input type="hidden" id="when">
             <input type="hidden" name="scheduled_at" id="iso">
 
             <div id="settings" class="box" style="display:none">
@@ -645,19 +737,41 @@ app.get('/app', requireAuth, async (req, res) => {
       </section>
 
       <section class="card" id="ig">
-        <h2>جدولة ريلز على انستجرام</h2>
-        <p class="sub">${igStatusHtml}</p>
+        <h2>حسابات انستجرام وجدولة الريلز</h2>
+        <p class="sub">اربط حساب لكل عميل، وبعدين اختار الحساب وانت بتجدول.</p>
+        ${igAccountsHtml}
+        <details class="add">
+          <summary class="btn ghost">+ إضافة حساب انستجرام</summary>
+          <div class="box">
+            <p class="hint">1) ضيف صاحب الحساب كـ Instagram Tester في تطبيق ميتا وهو يقبل الدعوة. 2) من صفحة التطبيق دوس "إنشاء رمز" جنب حسابه. 3) الصق رقم الحساب والرمز هنا.</p>
+            <form method="post" action="/ig/accounts" autocomplete="off">
+              <label>رقم الحساب (ID)</label>
+              <input type="text" name="ig_user_id" required>
+              <label>الرمز (Access token)</label>
+              <input type="password" name="access_token" required autocomplete="new-password">
+              <button type="submit" class="btn" style="margin-top:14px">ربط الحساب</button>
+            </form>
+          </div>
+        </details>
+
+        <h3 style="margin:26px 0 6px">جدولة ريلز جديد</h3>
         <form method="post" action="/ig/posts" enctype="multipart/form-data" id="igf">
+          <label>الحساب</label>
+          <select name="account_id" required>
+            <option value="" selected disabled>اختر الحساب</option>
+            ${igOptions}
+          </select>
           <label>الفيديو (mp4 أو mov، حتى 50MB، يفضّل طولي 9:16)</label>
           <input type="file" name="video" id="igVideo" accept="video/mp4,video/quicktime" required>
           <label>الكابشن (يدعم الهاشتاق)</label>
           <input type="text" name="caption" maxlength="2200">
           <label>موعد النشر (بتوقيتك)</label>
-          <input type="datetime-local" id="igWhen" required>
+          ${dtPicker('ig')}
+          <input type="hidden" id="igWhen">
           <input type="hidden" name="scheduled_at" id="igIso">
           <button type="submit" class="btn lg" style="margin-top:16px">جدولة على انستجرام</button>
         </form>
-        <div class="tbl" style="margin-top:20px"><table><tr><th>الكابشن</th><th>الموعد</th><th>الحالة</th><th></th></tr>${igRows || '<tr><td colspan="4" class="empty">لا يوجد</td></tr>'}</table></div>
+        <div class="tbl" style="margin-top:20px"><table><tr><th>الحساب</th><th>الكابشن</th><th>الموعد</th><th>الحالة</th><th></th></tr>${igRows || '<tr><td colspan="5" class="empty">لا يوجد</td></tr>'}</table></div>
       </section>
 
       <section class="card" id="posts">
@@ -667,6 +781,8 @@ app.get('/app', requireAuth, async (req, res) => {
       </section>
     </main>
   </div>
+  <script>${DT_JS}</script>
+  <script>initPicker('tk','when');initPicker('ig','igWhen');</script>
   <script>${CLIENT_JS}</script>
   <script>document.getElementById('igf').addEventListener('submit',function(e){var v=document.getElementById('igWhen').value;if(!v){e.preventDefault();return;}document.getElementById('igIso').value=new Date(v).toISOString();});</script>`));
 });
@@ -766,8 +882,8 @@ app.post('/accounts/:id/disconnect', requireAuth, async (req, res) => {
 
 /* ---------- Instagram ---------- */
 
-async function igCall(method, pathPart, params, timeoutMs) {
-  const all = Object.assign({}, params || {}, { access_token: IG_TOKEN });
+async function igCall(token, method, pathPart, params, timeoutMs) {
+  const all = Object.assign({}, params || {}, { access_token: token });
   const opts = { method };
   if (timeoutMs) opts.signal = AbortSignal.timeout(timeoutMs);
   let url = GRAPH + pathPart;
@@ -785,18 +901,26 @@ async function igCall(method, pathPart, params, timeoutMs) {
   return j;
 }
 
-async function igCheck() {
-  if (!IG_ENABLED) return { ok: false, msg: 'لم يتم ضبط مفاتيح انستجرام في Render' };
+async function igCheck(token, igUserId) {
   try {
-    const j = await igCall('GET', '/' + IG_USER_ID, { fields: 'username' }, 5000);
-    return { ok: true, username: j.username || IG_USER_ID };
+    const j = await igCall(token, 'GET', '/' + igUserId, { fields: 'username' }, 5000);
+    return { ok: true, username: j.username || igUserId };
   } catch (e) {
     return { ok: false, msg: e.message };
   }
 }
 
 async function processIg() {
-  if (!IG_ENABLED) return;
+  const { data: accs } = await supabase.from('ig_accounts').select('id,ig_user_id,access_token');
+  const byId = {};
+  (accs || []).forEach((a) => (byId[a.id] = a));
+  const credsFor = (post) => {
+    if (post.account_id) {
+      const a = byId[post.account_id];
+      return a ? { id: a.ig_user_id, token: a.access_token } : null;
+    }
+    return IG_ENABLED ? { id: IG_USER_ID, token: IG_TOKEN } : null;
+  };
 
   // 1) start due reels: create the media container
   const { data: due } = await supabase
@@ -811,9 +935,11 @@ async function processIg() {
     const claim = await supabase.from('ig_posts').update({ status: 'processing' }).eq('id', post.id).eq('status', 'pending').select();
     if (!claim.data || !claim.data.length) continue;
     try {
+      const c = credsFor(post);
+      if (!c) throw new Error('حساب انستجرام غير موجود أو غير مربوط');
       const signed = await supabase.storage.from('videos').createSignedUrl(post.video_path, 6 * 3600);
       if (signed.error || !signed.data) throw new Error('تعذر تجهيز رابط الفيديو');
-      const j = await igCall('POST', '/' + IG_USER_ID + '/media', {
+      const j = await igCall(c.token, 'POST', '/' + c.id + '/media', {
         media_type: 'REELS',
         video_url: signed.data.signedUrl,
         caption: post.caption || '',
@@ -835,9 +961,11 @@ async function processIg() {
 
   for (const post of waiting || []) {
     try {
-      const st = await igCall('GET', '/' + post.creation_id, { fields: 'status_code,status' });
+      const c = credsFor(post);
+      if (!c) throw new Error('حساب انستجرام غير موجود أو غير مربوط');
+      const st = await igCall(c.token, 'GET', '/' + post.creation_id, { fields: 'status_code,status' });
       if (st.status_code === 'FINISHED') {
-        const pub = await igCall('POST', '/' + IG_USER_ID + '/media_publish', { creation_id: post.creation_id });
+        const pub = await igCall(c.token, 'POST', '/' + c.id + '/media_publish', { creation_id: post.creation_id });
         await supabase.from('ig_posts').update({ status: 'published', media_id: pub.id || null, error: null }).eq('id', post.id);
         await supabase.storage.from('videos').remove([post.video_path]);
       } else if (st.status_code === 'ERROR' || st.status_code === 'EXPIRED') {
@@ -850,6 +978,35 @@ async function processIg() {
   }
 }
 
+app.post('/ig/accounts', requireAuth, async (req, res) => {
+  try {
+    const id = String(req.body.ig_user_id || '').trim();
+    const token = String(req.body.access_token || '').trim();
+    if (!/^\d{5,25}$/.test(id)) throw new Error('رقم الحساب لازم يكون أرقام فقط');
+    if (token.length < 20) throw new Error('الرمز غير صحيح');
+    const chk = await igCheck(token, id);
+    if (!chk.ok) throw new Error('تعذر التحقق من الحساب: ' + chk.msg);
+    const { error } = await supabase.from('ig_accounts').upsert({ ig_user_id: id, username: chk.username, access_token: token }, { onConflict: 'ig_user_id' });
+    if (error) throw new Error(error.message);
+    res.redirect('/app?msg=' + encodeURIComponent('تم ربط حساب انستجرام @' + chk.username) + '#ig');
+  } catch (e) {
+    res.redirect('/app?err=' + encodeURIComponent(e.message) + '#ig');
+  }
+});
+
+app.post('/ig/accounts/:id/disconnect', requireAuth, async (req, res) => {
+  try {
+    const { data: posts } = await supabase.from('ig_posts').select('video_path,status').eq('account_id', req.params.id);
+    const paths = (posts || []).filter((p) => ['pending', 'processing', 'ig_processing'].includes(p.status)).map((p) => p.video_path);
+    if (paths.length) await supabase.storage.from('videos').remove(paths);
+    const del = await supabase.from('ig_accounts').delete().eq('id', req.params.id);
+    if (del.error) throw new Error(del.error.message);
+    res.redirect('/app?msg=' + encodeURIComponent('تم إلغاء ربط حساب انستجرام') + '#ig');
+  } catch (e) {
+    res.redirect('/app?err=' + encodeURIComponent(e.message) + '#ig');
+  }
+});
+
 app.post('/ig/posts', requireAuth, (req, res, next) => {
   upload.single('video')(req, res, (err) => {
     if (err) return res.redirect('/app?err=' + encodeURIComponent('تعذر رفع الفيديو: ' + err.message) + '#ig');
@@ -858,7 +1015,8 @@ app.post('/ig/posts', requireAuth, (req, res, next) => {
 }, async (req, res) => {
   try {
     const b = req.body;
-    if (!IG_ENABLED) throw new Error('مفاتيح انستجرام غير مضبوطة');
+    if (!b.account_id) throw new Error('اختر حساب انستجرام');
+    if (b.account_id === 'env' && !IG_ENABLED) throw new Error('الحساب الأساسي غير مضبوط');
     if (!req.file) throw new Error('لم يتم اختيار فيديو');
     if (!['video/mp4', 'video/quicktime'].includes(req.file.mimetype)) throw new Error('الصيغة غير مدعومة');
     const when = new Date(b.scheduled_at);
@@ -870,6 +1028,7 @@ app.post('/ig/posts', requireAuth, (req, res, next) => {
     if (up.error) throw new Error('فشل تخزين الفيديو: ' + up.error.message);
 
     const ins = await supabase.from('ig_posts').insert({
+      account_id: b.account_id === 'env' ? null : b.account_id,
       video_path: videoPath,
       caption: (b.caption || '').slice(0, 2200),
       scheduled_at: when.toISOString(),
