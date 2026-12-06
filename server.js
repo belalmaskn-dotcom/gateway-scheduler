@@ -101,28 +101,134 @@ function requireAuthJson(req, res, next) {
   res.status(401).json({ error: 'غير مسجّل الدخول' });
 }
 
+const CSS = `
+:root{--primary:#1a8fd1;--primary-d:#0f6fa8;--primary-l:#e8f4fb;--navy:#0d2240;--bg:#f4f7fb;--card:#fff;--line:#e3e9f1;--muted:#6b7c93;--ok:#0f9d58;--ok-l:#e6f6ee;--warn:#c27800;--warn-l:#fff4dc;--bad:#d93025;--bad-l:#fdeceb;--radius:14px}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font-family:'Cairo',Tahoma,Arial,sans-serif;background:var(--bg);color:var(--navy);line-height:1.7;font-size:15px}
+a{color:var(--primary);text-decoration:none}
+a:hover{text-decoration:underline}
+h1,h2,h3{margin:0;color:var(--navy);line-height:1.35}
+.ic{width:20px;height:20px;flex:none}
+.app{display:flex;min-height:100vh}
+.side{width:250px;background:#fff;border-left:1px solid var(--line);padding:22px 16px;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:6px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;padding:4px 8px 18px}
+.mark{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#2aa7e1,#0f6fa8);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700}
+.nav a{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;color:var(--navy);font-weight:600}
+.nav a:hover{background:var(--primary-l);text-decoration:none;color:var(--primary-d)}
+.side .spacer{flex:1}
+.main{flex:1;padding:30px 34px;max-width:1040px;width:100%}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:22px}
+.top h1{font-size:26px}
+.top p{margin:2px 0 0;color:var(--muted)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--primary);color:#fff;border:0;border-radius:10px;padding:10px 18px;font:inherit;font-weight:700;cursor:pointer;transition:.15s}
+.btn:hover{background:var(--primary-d);text-decoration:none;color:#fff}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.ghost{background:#fff;color:var(--navy);border:1px solid var(--line)}
+.btn.ghost:hover{background:var(--bg);color:var(--navy)}
+.btn.danger{background:#fff;color:var(--bad);border:1px solid #f3c4c0}
+.btn.danger:hover{background:var(--bad-l);color:var(--bad)}
+.btn.sm{padding:6px 12px;font-size:13px;border-radius:8px}
+.btn.lg{padding:13px 26px;font-size:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:22px;margin-bottom:20px;box-shadow:0 1px 2px rgba(13,34,64,.04)}
+.card h2{font-size:18px;margin-bottom:4px}
+.card .sub{color:var(--muted);margin:0 0 16px;font-size:14px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:20px}
+.stat{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px}
+.stat .n{font-size:30px;font-weight:700;line-height:1.2}
+.stat .l{color:var(--muted);font-size:13px}
+.stat.ok .n{color:var(--ok)}.stat.warn .n{color:var(--warn)}.stat.bad .n{color:var(--bad)}.stat.pr .n{color:var(--primary)}
+.acc{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;margin-bottom:10px}
+.acc .who{display:flex;align-items:center;gap:12px;font-weight:600}
+img.av{width:42px;height:42px;border-radius:50%;object-fit:cover;background:var(--line)}
+.av0{width:42px;height:42px;border-radius:50%;background:var(--primary-l);color:var(--primary-d);display:flex;align-items:center;justify-content:center;font-weight:700}
+.step{display:flex;gap:16px;padding:6px 0 22px;border-bottom:1px dashed var(--line);margin-bottom:20px}
+.step:last-of-type{border-bottom:0;margin-bottom:6px;padding-bottom:6px}
+.sn{width:32px;height:32px;border-radius:50%;background:var(--primary);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;flex:none}
+.sb{flex:1;min-width:0}
+.sb h3{font-size:16px;margin-bottom:10px}
+label{display:block;font-weight:600;margin:12px 0 4px;font-size:14px}
+input[type=text],input[type=password],input[type=file],input[type=datetime-local],select{width:100%;padding:10px 12px;border:1px solid #cfd8e3;border-radius:10px;font:inherit;background:#fff;color:var(--navy)}
+input:focus,select:focus{outline:2px solid var(--primary-l);border-color:var(--primary)}
+input[type=checkbox]{width:18px;height:18px;margin:0 0 0 8px;vertical-align:middle;accent-color:var(--primary)}
+.row{display:flex;align-items:center;margin:8px 0}
+.row label{margin:0;font-weight:500}
+.hint{color:var(--muted);font-size:13px}
+.en{direction:ltr;text-align:left;font-size:13px;color:var(--muted)}
+.box{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-top:12px}
+.creator{display:flex;align-items:center;gap:10px;background:var(--primary-l);border-radius:12px;padding:10px 14px;margin-bottom:6px}
+video{width:100%;max-height:300px;border-radius:12px;margin-top:10px;background:#000}
+.tbl{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th{color:var(--muted);font-weight:600;font-size:13px;text-align:right;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:12px;border-bottom:1px solid var(--line);font-size:14px;vertical-align:top}
+tr:last-child td{border-bottom:0}
+.pill{display:inline-block;padding:3px 12px;border-radius:999px;font-size:12.5px;font-weight:700;white-space:nowrap}
+.pill.pending{background:var(--primary-l);color:var(--primary-d)}
+.pill.working{background:var(--warn-l);color:var(--warn)}
+.pill.done{background:var(--ok-l);color:var(--ok)}
+.pill.failed{background:var(--bad-l);color:var(--bad)}
+.err{color:var(--bad);font-size:12px;margin-top:4px;max-width:340px;word-break:break-word}
+.flash{padding:12px 16px;border-radius:12px;margin-bottom:16px;font-weight:600}
+.flash.ok{background:var(--ok-l);color:var(--ok)}.flash.bad{background:var(--bad-l);color:var(--bad)}
+.empty{text-align:center;color:var(--muted);padding:26px 10px}
+.warn-t{color:var(--warn)}.bad-t{color:var(--bad)}
+.pub{max-width:1040px;margin:0 auto;padding:0 22px}
+.pubhead{background:#fff;border-bottom:1px solid var(--line)}
+.pubhead .pub{display:flex;align-items:center;justify-content:space-between;padding:14px 22px}
+.hero{padding:70px 0 40px;text-align:center}
+.hero h1{font-size:44px;max-width:760px;margin:0 auto 14px}
+.hero p{color:var(--muted);font-size:18px;max-width:640px;margin:0 auto 26px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:30px 0}
+.feat{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:22px}
+.feat .ico{width:44px;height:44px;border-radius:12px;background:var(--primary-l);color:var(--primary-d);display:flex;align-items:center;justify-content:center;margin-bottom:12px}
+.feat h3{font-size:17px;margin-bottom:6px}
+.feat p{margin:0;color:var(--muted);font-size:14px}
+.how{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:10px 0 40px}
+.how div{text-align:center;padding:10px}
+.how b{display:inline-flex;width:36px;height:36px;border-radius:50%;background:var(--primary);color:#fff;align-items:center;justify-content:center;margin-bottom:8px}
+.foot{border-top:1px solid var(--line);background:#fff;padding:22px 0;color:var(--muted);font-size:14px;text-align:center}
+.foot a{margin:0 10px}
+.doc{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:30px;margin:30px 0}
+.doc h1{font-size:28px;margin-bottom:6px}
+.doc h2{font-size:18px;margin:22px 0 4px;color:var(--primary-d)}
+.doc p{margin:4px 0;color:#2b3f58}
+.doc .ar{direction:rtl;text-align:right;border-top:1px solid var(--line);margin-top:34px;padding-top:10px}
+.doc .en-block{direction:ltr;text-align:left}
+.logincard{max-width:400px;margin:90px auto;padding:0 18px}
+@media(max-width:860px){
+ .app{flex-direction:column}
+ .side{width:auto;height:auto;position:static;flex-direction:row;flex-wrap:wrap;align-items:center;border-left:0;border-bottom:1px solid var(--line);padding:12px}
+ .brand{padding:0 8px}
+ .nav{display:flex;gap:4px;flex-wrap:wrap}
+ .side .spacer{display:none}
+ .main{padding:18px 14px}
+ .stats{grid-template-columns:repeat(2,1fr)}
+ .grid3,.how{grid-template-columns:1fr}
+ .hero h1{font-size:30px}
+}
+`;
+
+const ICONS = {
+  home: '<path d="M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
+  plus: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  users: '<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M17 11a4 4 0 0 0 0-6M22 21a7 7 0 0 0-4-6"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
+  zap: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+};
+const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[n] || ''}</svg>`;
+
 const page = (title, body) => `<!DOCTYPE html>
 <html lang="ar" dir="rtl"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
-<style>
-body{font-family:Tahoma,Arial,sans-serif;background:#0a1224;color:#eaf2ff;margin:0;line-height:1.7}
-.wrap{max-width:820px;margin:0 auto;padding:32px 18px}
-h1,h2{color:#3fb6f0}
-a{color:#3fb6f0}
-.box{background:#101c36;border-radius:12px;padding:18px;margin:16px 0}
-input,select,button{font:inherit;padding:10px;border-radius:8px;border:1px solid #23355c;background:#0a1224;color:#eaf2ff;width:100%;box-sizing:border-box;margin:6px 0}
-input[type=checkbox]{width:auto;margin:0 0 0 8px;vertical-align:middle}
-button,.btn{background:#3fb6f0;color:#06101f;border:0;cursor:pointer;font-weight:bold;display:inline-block;text-decoration:none;padding:10px 16px;border-radius:8px;width:auto}
-button:disabled{opacity:.4;cursor:not-allowed}
-table{width:100%;border-collapse:collapse}
-td,th{padding:8px;border-bottom:1px solid #23355c;text-align:right;font-size:14px}
-.ok{color:#5be08a}.bad{color:#ff7a7a}.warn{color:#ffd166}
-img.av{width:40px;height:40px;border-radius:50%;vertical-align:middle}
-.row{display:block;margin:6px 0}
-.en{direction:ltr;text-align:left;font-size:13px;opacity:.9}
-video{max-width:100%;max-height:320px;border-radius:8px;margin-top:8px}
-</style></head><body><div class="wrap">${body}</div></body></html>`;
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>${CSS}</style></head><body>${body}</body></html>`;
 
 /* ---------- public pages ---------- */
 
@@ -142,16 +248,20 @@ app.get(/^\/(tiktok[A-Za-z0-9_-]+\.txt)$/, (req, res) => {
 
 app.get('/login', (req, res) => {
   res.send(page('تسجيل الدخول', `
-    <h1>Gateway Scheduler</h1>
-    <div class="box">
-      <form method="post" action="/login">
-        <label>كلمة السر</label>
-        <input type="password" name="password" required autofocus>
-        <button type="submit">دخول</button>
-      </form>
-      ${req.query.e ? '<p class="bad">كلمة السر غلط</p>' : ''}
-    </div>
-    <p><a href="/">الرئيسية</a></p>`));
+    <div class="logincard">
+      <div class="brand" style="justify-content:center;padding-bottom:18px"><span class="mark">G</span><span>Gateway Scheduler</span></div>
+      <div class="card">
+        <h2>تسجيل الدخول</h2>
+        <p class="sub">اكتب كلمة السر عشان تدخل لوحة التحكم.</p>
+        <form method="post" action="/login">
+          <label>كلمة السر</label>
+          <input type="password" name="password" required autofocus>
+          ${req.query.e ? '<p class="bad-t">كلمة السر غلط</p>' : ''}
+          <button type="submit" class="btn lg" style="width:100%;margin-top:14px">دخول</button>
+        </form>
+      </div>
+      <p style="text-align:center"><a href="/">الرئيسية</a></p>
+    </div>`));
 });
 
 app.post('/login', (req, res) => {
@@ -385,95 +495,137 @@ app.get('/app', requireAuth, async (req, res) => {
 
   const accMap = {};
   (accounts || []).forEach((a) => (accMap[a.id] = a));
+  const list = posts || [];
+  const cnt = (f) => list.filter(f).length;
+  const nPending = cnt((p) => p.status === 'pending');
+  const nDone = cnt((p) => ['published', 'sent', 'inbox'].includes(p.status));
+  const nFail = cnt((p) => p.status === 'failed');
 
   const accountsHtml = (accounts || []).length
-    ? accounts.map((a) => `<form method="post" action="/accounts/${esc(a.id)}/disconnect" onsubmit="return confirm('سيتم إلغاء ربط هذا الحساب وحذف منشوراته المجدولة وسجلها من الموقع. هل أنت متأكد؟')" style="margin:6px 0"><span>${a.avatar_url ? `<img class="av" src="${esc(a.avatar_url)}" alt="">` : ''} ${esc(a.display_name || a.open_id)}</span> <button type="submit" style="padding:4px 12px;background:#ff7a7a">إلغاء الربط</button></form>`).join('')
-    : '<p class="warn">لا يوجد حساب مربوط بعد.</p>';
+    ? accounts.map((a) => `<form class="acc" method="post" action="/accounts/${esc(a.id)}/disconnect" onsubmit="return confirm('سيتم إلغاء ربط هذا الحساب وحذف منشوراته المجدولة وسجلها من الموقع. هل أنت متأكد؟')"><span class="who">${a.avatar_url ? `<img class="av" src="${esc(a.avatar_url)}" alt="">` : `<span class="av0">T</span>`}<span>${esc(a.display_name || a.open_id)}<br><span class="hint">TikTok</span></span></span><button type="submit" class="btn danger sm">إلغاء الربط</button></form>`).join('')
+    : '<div class="empty">لا يوجد حساب مربوط بعد. اضغط "ربط حساب تيك توك" للبدء.</div>';
 
   const options = (accounts || []).map((a) => `<option value="${esc(a.id)}">${esc(a.display_name || a.open_id)}</option>`).join('');
 
-  const rows = (posts || [])
+  const rows = list
     .map((p) => {
-      const cls = p.status === 'published' || p.status === 'sent' || p.status === 'inbox' ? 'ok' : p.status === 'failed' ? 'bad' : 'warn';
+      const cls = ['published', 'sent', 'inbox'].includes(p.status) ? 'done' : p.status === 'failed' ? 'failed' : p.status === 'pending' ? 'pending' : 'working';
       const when = new Date(p.scheduled_at).toLocaleString('ar-SA', { timeZone: 'Asia/Riyadh' });
       return `<tr>
         <td>${esc(accMap[p.account_id] ? accMap[p.account_id].display_name : '')}</td>
         <td>${esc(p.caption || '')}</td>
         <td>${esc(when)}</td>
-        <td class="${cls}">${esc(STATUS_AR[p.status] || p.status)}${p.error ? '<br><small>' + esc(p.error) + '</small>' : ''}</td>
-        <td>${p.status === 'pending' ? `<form method="post" action="/posts/${esc(p.id)}/delete" style="margin:0"><button type="submit" style="padding:4px 10px">إلغاء</button></form>` : ''}</td>
+        <td><span class="pill ${cls}">${esc(STATUS_AR[p.status] || p.status)}</span>${p.error ? '<div class="err">' + esc(p.error) + '</div>' : ''}</td>
+        <td>${p.status === 'pending' ? `<form method="post" action="/posts/${esc(p.id)}/delete" style="margin:0"><button type="submit" class="btn ghost sm">إلغاء</button></form>` : ''}</td>
       </tr>`;
     })
     .join('');
 
   res.send(page('لوحة التحكم', `
-    <h1>Gateway Scheduler</h1>
-    <p><a href="/logout">خروج</a> · <a href="/privacy.html">الخصوصية</a> · <a href="/terms.html">الشروط</a></p>
-    ${req.query.msg ? `<div class="box ok">${esc(req.query.msg)}</div>` : ''}
-    ${req.query.err ? `<div class="box bad">${esc(req.query.err)}</div>` : ''}
+  <div class="app">
+    <aside class="side">
+      <div class="brand"><span class="mark">G</span><span>Gateway Scheduler</span></div>
+      <nav class="nav">
+        <a href="#top">${icon('home')}الرئيسية</a>
+        <a href="#accounts">${icon('users')}الحسابات</a>
+        <a href="#new">${icon('plus')}منشور جديد</a>
+        <a href="#posts">${icon('list')}المنشورات</a>
+      </nav>
+      <div class="spacer"></div>
+      <nav class="nav">
+        <a href="/privacy.html">${icon('shield')}الخصوصية</a>
+        <a href="/terms.html">${icon('list')}الشروط</a>
+        <a href="/logout">${icon('logout')}خروج</a>
+      </nav>
+    </aside>
+    <main class="main" id="top">
+      <div class="top">
+        <div><h1>أهلاً بلبل 👋</h1><p>جدول فيديوهاتك على تيك توك في 3 خطوات بس.</p></div>
+        <a class="btn" href="#new">${icon('plus')}منشور جديد</a>
+      </div>
+      ${req.query.msg ? `<div class="flash ok">${esc(req.query.msg)}</div>` : ''}
+      ${req.query.err ? `<div class="flash bad">${esc(req.query.err)}</div>` : ''}
 
-    <div class="box">
-      <h2>الحسابات المربوطة</h2>
-      ${accountsHtml}
-      <a class="btn" href="/auth/tiktok">ربط حساب تيك توك</a>
-    </div>
+      <div class="stats">
+        <div class="stat pr"><div class="n">${(accounts || []).length}</div><div class="l">حسابات مربوطة</div></div>
+        <div class="stat warn"><div class="n">${nPending}</div><div class="l">في الانتظار</div></div>
+        <div class="stat ok"><div class="n">${nDone}</div><div class="l">تم نشرها</div></div>
+        <div class="stat bad"><div class="n">${nFail}</div><div class="l">فشلت</div></div>
+      </div>
 
-    <div class="box">
-      <h2>جدولة فيديو جديد على تيك توك</h2>
-      <form method="post" action="/posts" enctype="multipart/form-data" id="f">
-        <label>الحساب الذي سيُنشر عليه</label>
-        <select name="account_id" id="acc" required>
-          <option value="" selected disabled>اختر الحساب</option>
-          ${options}
-        </select>
-        <div id="infoErr" class="warn"></div>
+      <section class="card" id="accounts">
+        <h2>الحسابات المربوطة</h2>
+        <p class="sub">الحسابات اللي تقدر تنشر عليها.</p>
+        ${accountsHtml}
+        <a class="btn" href="/auth/tiktok">ربط حساب تيك توك</a>
+      </section>
 
-        <label>الفيديو (mp4 أو mov، حتى 50MB)</label>
-        <input type="file" name="video" id="video" accept="video/mp4,video/quicktime" required>
-        <div id="durErr" class="bad"></div>
-        <video id="preview" controls style="display:none"></video>
+      <section class="card" id="new">
+        <h2>جدولة فيديو جديد على تيك توك</h2>
+        <p class="sub">املأ الخطوات بالترتيب وبعدين اضغط "جدولة".</p>
+        <form method="post" action="/posts" enctype="multipart/form-data" id="f">
+          <div class="step"><div class="sn">1</div><div class="sb">
+            <h3>اختر الحساب</h3>
+            <select name="account_id" id="acc" required>
+              <option value="" selected disabled>اختر الحساب</option>
+              ${options}
+            </select>
+            <div id="infoErr" class="hint warn-t"></div>
+          </div></div>
 
-        <label>العنوان / الكابشن (يمكنك تعديله، يدعم الهاشتاق)</label>
-        <input type="text" name="caption" id="title" maxlength="2200">
+          <div class="step"><div class="sn">2</div><div class="sb">
+            <h3>الفيديو والعنوان</h3>
+            <label>الفيديو (mp4 أو mov، حتى 50MB)</label>
+            <input type="file" name="video" id="video" accept="video/mp4,video/quicktime" required>
+            <div id="durErr" class="bad-t"></div>
+            <video id="preview" controls style="display:none"></video>
+            <label>العنوان / الكابشن (يمكنك تعديله، يدعم الهاشتاق)</label>
+            <input type="text" name="caption" id="title" maxlength="2200">
+          </div></div>
 
-        <label>موعد النشر (بتوقيتك)</label>
-        <input type="datetime-local" id="when" required>
-        <input type="hidden" name="scheduled_at" id="iso">
+          <div class="step"><div class="sn">3</div><div class="sb">
+            <h3>الموعد والإعدادات</h3>
+            <label>موعد النشر (بتوقيتك)</label>
+            <input type="datetime-local" id="when" required>
+            <input type="hidden" name="scheduled_at" id="iso">
 
-        <div id="settings" style="display:none">
-          <p>سيُنشر على حساب: <strong id="creator"></strong></p>
+            <div id="settings" class="box" style="display:none">
+              <div class="creator">سيُنشر على حساب: <strong id="creator"></strong></div>
 
-          <label>من يمكنه مشاهدة هذا الفيديو</label>
-          <select name="privacy_level" id="priv" required></select>
-          <div id="privNote" class="warn"></div>
+              <label>من يمكنه مشاهدة هذا الفيديو</label>
+              <select name="privacy_level" id="priv" required></select>
+              <div id="privNote" class="hint warn-t"></div>
 
-          <label>التفاعل (غير مفعّل افتراضياً)</label>
-          <span class="row"><input type="checkbox" name="allow_comment" id="cm" value="1"><label for="cm" style="display:inline">السماح بالتعليقات (Allow Comment)</label></span>
-          <span class="row"><input type="checkbox" name="allow_duet" id="du" value="1"><label for="du" style="display:inline">السماح بـ Duet</label></span>
-          <span class="row"><input type="checkbox" name="allow_stitch" id="st" value="1"><label for="st" style="display:inline">السماح بـ Stitch</label></span>
+              <label>التفاعل (غير مفعّل افتراضياً)</label>
+              <span class="row"><input type="checkbox" name="allow_comment" id="cm" value="1"><label for="cm">السماح بالتعليقات (Allow Comment)</label></span>
+              <span class="row"><input type="checkbox" name="allow_duet" id="du" value="1"><label for="du">السماح بـ Duet</label></span>
+              <span class="row"><input type="checkbox" name="allow_stitch" id="st" value="1"><label for="st">السماح بـ Stitch</label></span>
 
-          <span class="row"><input type="checkbox" name="commercial" id="comm" value="1"><label for="comm" style="display:inline">إفصاح عن محتوى تجاري (Commercial content disclosure)</label></span>
-          <div id="commBox" style="display:none">
-            <span class="row"><input type="checkbox" name="brand_organic" id="yb" value="1"><label for="yb" style="display:inline">Your brand</label></span>
-            <span class="row"><input type="checkbox" name="brand_content" id="bc" value="1"><label for="bc" style="display:inline">Branded content</label></span>
-            <div id="labelTxt" class="en"></div>
-            <div id="commWarn" class="bad en" style="display:none">You need to indicate if your content promotes yourself, a third party, or both.</div>
-          </div>
+              <span class="row"><input type="checkbox" name="commercial" id="comm" value="1"><label for="comm">إفصاح عن محتوى تجاري (Commercial content disclosure)</label></span>
+              <div id="commBox" style="display:none">
+                <span class="row"><input type="checkbox" name="brand_organic" id="yb" value="1"><label for="yb">Your brand</label></span>
+                <span class="row"><input type="checkbox" name="brand_content" id="bc" value="1"><label for="bc">Branded content</label></span>
+                <div id="labelTxt" class="en"></div>
+                <div id="commWarn" class="bad-t en" style="display:none">You need to indicate if your content promotes yourself, a third party, or both.</div>
+              </div>
 
-          <p id="decl" class="en"></p>
-          <p class="en">After publishing, it may take a few minutes for your content to finish processing and appear on your profile.</p>
-        </div>
+              <p id="decl" class="en"></p>
+              <p class="en">After publishing, it may take a few minutes for your content to finish processing and appear on your profile.</p>
+            </div>
+          </div></div>
 
-        <button type="submit" id="submitBtn" disabled>جدولة</button>
-      </form>
-    </div>
+          <button type="submit" id="submitBtn" class="btn lg" disabled>جدولة</button>
+        </form>
+      </section>
 
-    <div class="box">
-      <h2>المنشورات المجدولة</h2>
-      <table><tr><th>الحساب</th><th>العنوان</th><th>الموعد</th><th>الحالة</th><th></th></tr>${rows || '<tr><td colspan="5">لا يوجد</td></tr>'}</table>
-    </div>
-
-    <script>${CLIENT_JS}</script>`));
+      <section class="card" id="posts">
+        <h2>المنشورات المجدولة</h2>
+        <p class="sub">آخر 50 منشور.</p>
+        <div class="tbl"><table><tr><th>الحساب</th><th>العنوان</th><th>الموعد</th><th>الحالة</th><th></th></tr>${rows || '<tr><td colspan="5" class="empty">لا يوجد</td></tr>'}</table></div>
+      </section>
+    </main>
+  </div>
+  <script>${CLIENT_JS}</script>`));
 });
 
 app.post('/posts', requireAuth, (req, res, next) => {
