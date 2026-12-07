@@ -41,6 +41,8 @@ const IG_ENABLED = !!(IG_TOKEN && IG_USER_ID);
 const FB_APP_ID = process.env.FB_APP_ID;
 const FB_APP_SECRET = process.env.FB_APP_SECRET;
 const FB_ENABLED = !!(FB_APP_ID && FB_APP_SECRET);
+const IG_CONFIG_ID = process.env.IG_CONFIG_ID || '1886917159217751';
+const IG_REDIRECT_URI = BASE_URL + '/auth/instagram/callback';
 const GRAPH = 'https://graph.facebook.com/' + (process.env.IG_GRAPH_VERSION || 'v23.0');
 
 const PRIVACY_LEVELS = ['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR', 'SELF_ONLY'];
@@ -768,8 +770,9 @@ app.get('/app', requireAuth, async (req, res) => {
         <h2>حسابات انستجرام وجدولة الريلز</h2>
         <p class="sub">اربط حساب لكل عميل، وبعدين اختار الحساب وانت بتجدول.</p>
         ${igAccountsHtml}
+        <a class="btn" href="/auth/instagram" style="margin-top:6px">ربط حساب انستجرام</a>
         <details class="add">
-          <summary class="btn ghost">+ إضافة حساب انستجرام</summary>
+          <summary class="btn ghost">إضافة يدوية بالرمز (احتياطي)</summary>
           <div class="box">
             <p class="hint">1) ضيف صاحب الحساب كـ Instagram Tester في تطبيق ميتا وهو يقبل الدعوة. 2) من صفحة التطبيق دوس "إنشاء رمز" جنب حسابه. 3) الصق رقم الحساب والرمز هنا.</p>
             <form method="post" action="/ig/accounts" autocomplete="off">
@@ -1041,6 +1044,65 @@ async function processIg() {
     }
   }
 }
+
+app.get('/auth/instagram', requireAuth, (req, res) => {
+  if (!FB_ENABLED) return res.redirect('/app?err=' + encodeURIComponent('مفاتيح ميتا غير مضبوطة في Render') + '#ig');
+  const state = crypto.randomBytes(16).toString('hex');
+  setCookie(res, 'gs_igstate', state, 600);
+  const url = new URL('https://www.facebook.com/dialog/oauth');
+  url.searchParams.set('client_id', FB_APP_ID);
+  url.searchParams.set('config_id', IG_CONFIG_ID);
+  url.searchParams.set('override_default_response_type', 'true');
+  url.searchParams.set('redirect_uri', IG_REDIRECT_URI);
+  url.searchParams.set('response_type', 'code');
+  url.searchParams.set('state', state);
+  res.redirect(url.toString());
+});
+
+app.get('/auth/instagram/callback', requireAuth, async (req, res) => {
+  try {
+    const { code, state, error, error_description, error_message } = req.query;
+    if (error) throw new Error(error_description || error_message || error);
+    if (!state || state !== parseCookies(req).gs_igstate) throw new Error('state mismatch');
+    if (!code) throw new Error('no code');
+
+    // 1) exchange the code for an access token
+    const tokUrl = GRAPH + '/oauth/access_token?' + new URLSearchParams({
+      client_id: FB_APP_ID,
+      client_secret: FB_APP_SECRET,
+      redirect_uri: IG_REDIRECT_URI,
+      code: String(code),
+    }).toString();
+    const tokRes = await fetch(tokUrl);
+    const tok = await tokRes.json().catch(() => ({}));
+    if (!tokRes.ok || !tok.access_token) {
+      throw new Error('تعذر الحصول على الرمز: ' + ((tok.error && tok.error.message) || tokRes.status));
+    }
+    const token = tok.access_token;
+
+    // 2) find which Instagram accounts the user shared with the app
+    const dbg = await igCall(FB_APP_ID + '|' + FB_APP_SECRET, 'GET', '/debug_token', { input_token: token });
+    const scopes = (dbg.data && dbg.data.granular_scopes) || [];
+    const ids = new Set();
+    scopes.forEach((sc) => {
+      if (String(sc.scope || '').startsWith('instagram_')) (sc.target_ids || []).forEach((i) => ids.add(String(i)));
+    });
+    if (!ids.size) throw new Error('ما تمش اختيار أي حساب انستجرام في شباك ميتا');
+
+    // 3) save every account
+    const names = [];
+    for (const id of ids) {
+      const chk = await igCheck(token, id);
+      if (!chk.ok) throw new Error('تعذر التحقق من الحساب ' + id + ': ' + chk.msg);
+      const up = await supabase.from('ig_accounts').upsert({ ig_user_id: id, username: chk.username, access_token: token }, { onConflict: 'ig_user_id' });
+      if (up.error) throw new Error(up.error.message);
+      names.push('@' + chk.username);
+    }
+    res.redirect('/app?msg=' + encodeURIComponent('تم ربط انستجرام: ' + names.join(' ، ')) + '#ig');
+  } catch (e) {
+    res.redirect('/app?err=' + encodeURIComponent('فشل ربط انستجرام: ' + e.message) + '#ig');
+  }
+});
 
 app.post('/ig/accounts', requireAuth, async (req, res) => {
   try {
